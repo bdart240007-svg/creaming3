@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>제과 타이쿤 v24.0: 리얼 유화 마스터</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        body { background: #fdf5e6; font-family: 'Malgun Gothic', sans-serif; display: flex; flex-direction: column; align-items: center; padding: 10px; margin: 0; user-select: none; overflow: hidden; touch-action: none; color: #5d4037; }
+        #top-panel { text-align: center; margin-bottom: 10px; padding: 15px; background: #fff; border-radius: 15px; width: 95%; max-width: 800px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 10px rgba(0,0,0,0.1); box-sizing: border-box; }
+        #step-timer { font-size: 20px; font-weight: bold; color: #d32f2f; background: #ffebee; padding: 5px 15px; border-radius: 8px; border: 2px solid #ffcdd2; min-width: 60px; }
+        #game-container { position: relative; width: 95vw; max-width: 900px; height: 50vh; background: #fff; border-radius: 20px; border: 5px solid #d7ccc8; display: flex; box-shadow: 0 10px 20px rgba(0,0,0,0.1); overflow: hidden; }
+        #inventory { width: 100px; background: #efebe9; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 15px; border-right: 3px solid #d7ccc8; z-index: 200; position: relative; }
+        .ing-item { display: flex; flex-direction: column; align-items: center; width: 85%; padding: 8px; border-radius: 10px; transition: 0.2s; pointer-events: auto; }
+        .ing-item i { font-size: 30px; margin-bottom: 5px; color: #8d6e63; }
+        .ing-item span { font-weight: bold; font-size: 11px; }
+        .locked { opacity: 0.2; filter: grayscale(1); pointer-events: none; }
+        .active-target { border: 2px solid #ff9800; background: #fff3e0; animation: pulse 1s infinite; cursor: pointer; }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
+        #work-area { flex: 1; position: relative; display: flex; justify-content: center; align-items: center; z-index: 1; }
+        #bowl { width: 80%; padding-bottom: 80%; height: 0; background: #e0e0e0; border-radius: 50%; border: 10px solid #9e9e9e; position: relative; overflow: hidden; }
+        #dough { position: absolute; bottom: 0; width: 100%; height: 0%; background: #ffd600; transition: height 0.5s, background 0.5s; z-index: 2; border-radius: 50% 50% 0 0; }
+        .curdled { background-image: radial-gradient(#fbc02d 20%, transparent 25%), radial-gradient(#fff 20%, transparent 25%) !important; background-size: 20px 20px !important; }
+        #touch-feedback { position: fixed; width: 40px; height: 40px; background-image: url('휘퍼.jpg'); background-size: cover; pointer-events: none; z-index: 1000; display: none; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid #ff9800; }
+        .gauge-group { width: 95%; max-width: 800px; background: #fff; padding: 15px; border-radius: 12px; margin-top: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); box-sizing: border-box; }
+        .bar-bg { width: 100%; height: 18px; background: #eee; border-radius: 10px; overflow: hidden; margin-top: 5px; }
+        #prog-fill { width: 0%; height: 100%; background: linear-gradient(90deg, #aed581, #4caf50); }
+        #risk-fill { width: 0%; height: 100%; background: #f44336; transition: width 0.1s; }
+        canvas { position: absolute; top: 0; right: 0; z-index: 150; width: calc(100% - 100px); height: 100%; touch-action: none; }
+    </style>
+</head>
+<body>
+
+<div id="top-panel">
+    <div id="instruction" style="font-weight:bold; font-size:14px;">👨‍🍳 아람고 실습: 달걀 유화 공정은 속도가 생명입니다!</div>
+    <div id="step-timer">00:00</div>
+</div>
+
+<div id="game-container">
+    <div id="inventory">
+        <div class="ing-item active-target" id="item-butter" onclick="handleInput('butter')"><i class="fas fa-cheese"></i><span>버터</span></div>
+        <div class="ing-item locked" id="item-sugar" onclick="handleInput('sugar')"><i class="fas fa-cubes"></i><span>설탕</span></div>
+        <div class="ing-item locked" id="item-egg" onclick="handleInput('egg')"><i class="fas fa-egg"></i><span>계란(5분할)</span></div>
+        <div class="ing-item locked" id="item-flour" onclick="handleInput('flour')"><i class="fas fa-bread-slice"></i><span>박력분</span></div>
+    </div>
+    <div id="work-area"><div id="bowl"><div id="dough"></div></div></div>
+    <canvas id="gestureCanvas"></canvas>
+</div>
+<div id="touch-feedback"></div>
+
+<div class="gauge-group">
+    <div><b>공정 진행도</b></div>
+    <div class="bar-bg"><div id="prog-fill"></div></div>
+    <div id="risk-label" style="margin-top:8px; visibility:hidden; color:#f44336; font-size:13px;"><b>⚠️ 분리 경고 (속도가 너무 느립니다!)</b></div>
+    <div id="risk-bar-bg" class="bar-bg" style="visibility:hidden;"><div id="risk-fill"></div></div>
+</div>
+
+<script>
+    const dough = document.getElementById('dough');
+    const progFill = document.getElementById('prog-fill');
+    const riskFill = document.getElementById('risk-fill');
+    const instruct = document.getElementById('instruction');
+    const timerDisplay = document.getElementById('step-timer');
+    const canvas = document.getElementById('gestureCanvas');
+    const touchFeedback = document.getElementById('touch-feedback');
+
+    let step = 0;
+    const sequence = ['butter', 'sugar', 'egg', 'flour'];
+    const stepTimes = [60, 60, 150, 60]; 
+    let isReady = false, progress = 0, risk = 0, eggCount = 0, timeLeft = 0, gameActive = true;
+    let timerInterval = null;
+
+    function initCanvas() {
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+    }
+    window.addEventListener('load', initCanvas);
+    window.addEventListener('resize', initCanvas);
+
+    function startTimer(sec) {
+        if(timerInterval) clearInterval(timerInterval);
+        timeLeft = sec;
+        updateTimerDisplay();
+        timerInterval = setInterval(() => {
+            if(!gameActive) return;
+            timeLeft--;
+            updateTimerDisplay();
+            if(timeLeft <= 0) endGame(false, "제한 시간 초과!");
+        }, 1000);
+    }
+
+    function updateTimerDisplay() {
+        const m = Math.floor(timeLeft / 60);
+        const s = timeLeft % 60;
+        timerDisplay.innerText = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function handleInput(type) {
+        if (!gameActive || type !== sequence[step] || isReady) return;
+        isReady = true;
+        document.getElementById(`item-${type}`).classList.replace('active-target', 'locked');
+        startTimer(stepTimes[step]);
+
+        if (type === 'butter') {
+            dough.style.height = '20%'; dough.style.background = '#ffd600';
+            instruct.innerHTML = "🌀 <b>버터</b>: 볼 벽면을 크게 정성껏 돌려 포마드화 하세요!";
+        } else if (type === 'sugar') {
+            instruct.innerHTML = "✨ <b>설탕</b>: 크림화가 충분히 되도록 <b>큰 원</b>을 그리세요!";
+        } else if (type === 'egg') {
+            eggCount++; progress = 0; risk = 0;
+            document.getElementById('risk-label').style.visibility = 'visible';
+            document.getElementById('risk-bar-bg').style.visibility = 'visible';
+            instruct.innerHTML = `⚠️ <b>계란 (${eggCount}/5)</b>: <b>고속 믹싱!</b> 멈추거나 느리면 분리됩니다!`;
+        } else if (type === 'flour') {
+            progress = 0; risk = 0;
+            document.getElementById('risk-label').style.visibility = 'hidden';
+            document.getElementById('risk-bar-bg').style.visibility = 'hidden';
+            instruct.innerHTML = "🍞 <b>박력분</b>: <b>열 십(十)자</b>로 자르듯 가볍게 섞으세요!";
+        }
+    }
+
+    let isTouch = false, lastX = 0, lastY = 0;
+
+    canvas.addEventListener('touchstart', (e) => {
+        if (!isReady || !gameActive) return;
+        isTouch = true;
+        const touch = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        lastX = touch.clientX - rect.left;
+        lastY = touch.clientY - rect.top;
+        touchFeedback.style.display = 'block';
+        updateFeedbackPos(touch.clientX, touch.clientY);
+    });
+
+    canvas.addEventListener('touchmove', (e) => {
+        if (!isTouch || !gameActive) return;
+        e.preventDefault();
+        const touch = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        const x = touch.clientX - rect.left;
+        const y = touch.clientY - rect.top;
+        updateFeedbackPos(touch.clientX, touch.clientY);
+
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+        const dist = Math.sqrt(Math.pow(x - centerX, 2) + Math.pow(y - centerY, 2));
+        const angle1 = Math.atan2(lastY - centerY, lastX - centerX);
+        const angle2 = Math.atan2(y - centerY, x - centerX);
+        let angleDiff = Math.abs(angle2 - angle1);
+        if (angleDiff > Math.PI) angleDiff = 2 * Math.PI - angleDiff;
+        const speed = angleDiff * 100; // 회전 속도
+
+        if (step < 2) { 
+            if (dist > canvas.width * 0.3 && speed > 5) progress += speed * 0.12; 
+        } 
+        else if (step === 2) { 
+            // 2. 계란 단계 핵심 로직 수정
+            // 속도가 10 이상일 때만 공정진행도가 올라가고 위험도가 줄어듦
+            if (speed > 10) {
+                progress += speed * 0.08;
+                risk = Math.max(0, risk - 3.5); 
+            } else {
+                // 속도가 느리면(10 미만) 위험도만 상승
+                risk += 1.5;
+            }
+        } 
+        else if (step === 3) { 
+            const dx = Math.abs(x - lastX);
+            const dy = Math.abs(y - lastY);
+            if (angleDiff < 0.05 && ((dx > 18 && dy < 4) || (dy > 18 && dx < 4))) progress += 2.0;
+        }
+
+        lastX = x; lastY = y;
+        updateUI();
+    }, {passive: false});
+
+    // 2-2. 손을 떼고 가만히 있을 때도 위험도가 올라가도록 설정 (계란 단계 전용)
+    setInterval(() => {
+        if (step === 2 && isReady && gameActive && !isTouch) {
+            risk += 0.8; // 휘젓지 않고 가만히 있으면 분리 위험 발생
+            updateUI();
+        }
+    }, 100);
+
+    canvas.addEventListener('touchend', () => {
+        isTouch = false;
+        touchFeedback.style.display = 'none';
+    });
+
+    function updateFeedbackPos(cx, cy) {
+        touchFeedback.style.left = cx + 'px';
+        touchFeedback.style.top = cy + 'px';
+    }
+
+    function updateUI() {
+        progFill.style.width = Math.min(progress, 100) + '%';
+        riskFill.style.width = Math.min(risk, 100) + '%';
+        
+        if (step === 2) {
+            dough.style.height = (25 + (eggCount * 12) + (progress * 0.05)) + '%';
+        }
+
+        if (risk > 98) {
+            dough.classList.add('curdled');
+            endGame(false, "분리 현상 발생! 유화 속도가 너무 느려 수분이 분리되었습니다.");
+        }
+        
+        if (progress >= 100) {
+            progress = 0; isReady = false; clearInterval(timerInterval);
+            if (step === 2 && eggCount < 5) {
+                document.getElementById('item-egg').classList.replace('locked', 'active-target');
+            } else {
+                step++;
+                if (step < sequence.length) {
+                    document.getElementById(`item-${sequence[step]}`).classList.replace('locked', 'active-target');
+                } else { endGame(true); }
+            }
+        }
+    }
+
+    function endGame(success, msg) {
+        gameActive = false;
+        clearInterval(timerInterval);
+        if (success) alert(`🏆 실습 성공!\n비중: ${(0.78 + Math.random()*0.04).toFixed(2)}\n정성스러운 믹싱으로 완벽한 파운드케이크를 만들었습니다!`);
+        else alert(`💀 실패: ${msg}`);
+        location.reload();
+    }
+</script>
+</body>
+</html>
